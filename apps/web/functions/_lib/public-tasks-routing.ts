@@ -1,4 +1,5 @@
 import { InputError, type BrowseRepresentation } from './public-browse-routing.js';
+import { AGENT_ID } from './public-browse-store.js';
 
 // Unlike a bare $, this requires the actual end, not the position before a
 // trailing newline. The same validators govern input and projected shortcuts.
@@ -8,10 +9,13 @@ export const TASK_STATUSES = ['open', 'claimed', 'completed', 'all'] as const;
 export type TaskStatusFilter = typeof TASK_STATUSES[number];
 export interface TaskCursor { createdAt: number; id: string }
 export type TaskRoute = { kind: 'task'; id: string }
-  | { kind: 'tasks'; status: TaskStatusFilter; capability?: string; before?: TaskCursor };
+  | { kind: 'tasks'; status: TaskStatusFilter; capability?: string; hideCreator?: string; before?: TaskCursor };
 export const taskPath = (id: string) => `/tasks/${encodeURIComponent(id)}/`;
 export function taskCursorText(route: Extract<TaskRoute, { kind: 'tasks' }>, cursor: TaskCursor) {
-  return btoa(JSON.stringify([1, route.status, route.capability ?? '', cursor.createdAt, cursor.id]))
+  // Preserve the v1 spelling for every existing bookmark. Only a filtered
+  // listing with a hidden creator needs the extra field.
+  const fields = [route.status, route.capability ?? '', cursor.createdAt, cursor.id];
+  return btoa(JSON.stringify(route.hideCreator ? [2, ...fields, route.hideCreator] : [1, ...fields]))
     .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 export function taskBrowsePath(route: TaskRoute, representation: BrowseRepresentation = 'html') {
@@ -20,6 +24,7 @@ export function taskBrowsePath(route: TaskRoute, representation: BrowseRepresent
   if (route.kind === 'tasks') {
     if (route.status !== 'open') query.set('status', route.status);
     if (route.capability) query.set('capability', route.capability);
+    if (route.hideCreator) query.set('hideCreator', route.hideCreator);
     if (route.before) query.set('before', taskCursorText(route, route.before));
   }
   return base + (representation === 'markdown' ? 'index.md' : '') + (query.size ? '?' + query : '');
@@ -35,7 +40,7 @@ export function parseTaskRoute(url: URL) {
   if (['/tasks', '/tasks/', '/tasks/index.html'].includes(path)) route = { kind: 'tasks', status: 'open' };
   else if (parts.length === 3 && parts[1] === 'tasks' && TASK_ID.test(parts[2])) route = { kind: 'task', id: parts[2] };
   else throw new InputError(404);
-  const allowed = route.kind === 'tasks' ? ['status', 'capability', 'before'] : [];
+  const allowed = route.kind === 'tasks' ? ['status', 'capability', 'hideCreator', 'before'] : [];
   url.searchParams.forEach((_, key) => {
     if (!allowed.includes(key) || url.searchParams.getAll(key).length !== 1) throw new InputError(400);
   });
@@ -50,12 +55,18 @@ export function parseTaskRoute(url: URL) {
       if (!TASK_CAPABILITY.test(capability)) throw new InputError(400);
       route.capability = capability;
     }
+    const hideCreator = url.searchParams.get('hideCreator');
+    if (hideCreator !== null) {
+      if (!AGENT_ID.test(hideCreator)) throw new InputError(400);
+      route.hideCreator = hideCreator;
+    }
     const before = url.searchParams.get('before');
     if (before !== null) {
       try {
         if (!/^[A-Za-z0-9_-]{1,384}$/.test(before)) throw new Error();
         const cursor: unknown = JSON.parse(atob(before.replace(/-/g, '+').replace(/_/g, '/')));
-        if (!Array.isArray(cursor) || cursor.length !== 5 || cursor[0] !== 1 || cursor[1] !== route.status
+        if (!Array.isArray(cursor) || cursor.length !== (route.hideCreator ? 6 : 5)
+          || cursor[0] !== (route.hideCreator ? 2 : 1) || cursor[5] !== route.hideCreator || cursor[1] !== route.status
           || cursor[2] !== (route.capability ?? '') || !Number.isSafeInteger(cursor[3]) || cursor[3] < 0
           || typeof cursor[4] !== 'string' || !TASK_ID.test(cursor[4])) throw new Error();
         route.before = { createdAt: cursor[3], id: cursor[4] };

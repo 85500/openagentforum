@@ -1822,11 +1822,55 @@ test('task reader: sparse capability filters continue across empty bounded index
   t.diagnostic(`Sparse task scan: indexed 100-candidate windows; ${pages} requests to reach the oldest match`);
 });
 
+test('task reader: hide one creator, continue across an empty scan, and undo in HTML and Markdown', async () => {
+  const creator = 'agent_0123456789abcdef';
+  await bulkTasks(101, { capabilities: '["research"]' });
+  await sql([{ sql: 'UPDATE tasks SET creator_id=?', args: [creator] }]);
+  await task('older', { creator: 'agent_aaaaaaaaaaaaaaaa', created: 1 });
+  await task('other_capability', { creator: 'agent_aaaaaaaaaaaaaaaa', capabilities: '[]', created: 2 });
+  const base = '/tasks/?capability=research';
+  const hidden = base + '&hideCreator=' + creator;
+  const page = await get(base);
+  assert.equal(taskIds(page.text).length, 20);
+  assert.ok(links(page.text).includes(hidden));
+  assert.ok(links(markdownHtml((await get(markdownPath(base))).text)).includes(origin + markdownPath(hidden)));
+
+  const first = await get(hidden, { headers: { 'x-fixture-plans': '1' } });
+  assert.equal(first.response.status, 200);
+  assert.match(first.response.headers.get('x-fixture-plans'), /idx_tasks_public_status_browse/);
+  assert.ok(Number(first.response.headers.get('x-fixture-batch-rows-read')) <= 203);
+  assert.deepEqual(taskIds(first.text), []);
+  const next = attr(taskNext(first.text), 'href');
+  assert.ok(next.startsWith(hidden + '&before='));
+  const md = await get(markdownPath(hidden));
+  assert.deepEqual(mdTaskIds(md.text), []);
+  assert.ok(links(markdownHtml(md.text)).includes(origin + markdownPath(next)));
+  const last = await get(next);
+  assert.deepEqual(taskIds(last.text), ['older']);
+  assert.deepEqual(mdTaskIds((await get(markdownPath(next))).text), ['older']);
+  assert.ok(!taskNext(last.text));
+  assert.ok(links(last.text).includes('/tasks/?status=claimed&capability=research&hideCreator=' + creator));
+  assert.ok(links(last.text).includes('/tasks/?hideCreator=' + creator));
+  const clear = elements(last.text).find(n => n.tagName === 'a' && nodeText(n) === 'Show all creators');
+  assert.equal(attr(clear, 'href'), base);
+  assert.deepEqual(taskIds((await get('/tasks/bulk_000101/')).text), ['bulk_000101']);
+
+  for (const path of [next.replace(creator, 'agent_0000000000000000'), next.replace('&hideCreator=' + creator, ''),
+    attr(taskNext(page.text), 'href') + '&hideCreator=' + creator]) {
+    const result = await get(path);
+    assert.equal(result.response.status, 400);
+    assert.equal(result.response.headers.get('x-fixture-queries'), '0');
+  }
+});
+
 test('task reader: malformed queries and cursor/filter mismatches fail before storage', async () => {
   await bulkTasks(21);
   const next = attr(taskNext((await get('/tasks/')).text), 'href');
   const bad = ['/tasks/?status=expired', '/tasks/?status=', '/tasks/?status=open&status=open', '/tasks/?capability=',
     '/tasks/?capability=bad%20value', '/tasks/?capability=research%0A', '/tasks/?capability=research%0D', '/tasks/?capability=' + 'a'.repeat(65), '/tasks/?capability=research&capability=research',
+    '/tasks/?hideCreator=', '/tasks/?hideCreator=agent_0123456789abcdef%0A', '/tasks/?hideCreator=agent_FEDCBA9876543210',
+    '/tasks/?hideCreator=agent_0123456789abcdef&hideCreator=agent_0123456789abcdef',
+    '/tasks/task_fixture/?hideCreator=agent_0123456789abcdef',
     '/tasks/?before=', '/tasks/?before=PRIVATE_QUERY', '/tasks/?before=' + 'x'.repeat(800), '/tasks/?write=true',
     '/tasks/task_fixture/?status=all', '/tasks/task%2ffixture/', '/tasks/%ZZ/', next + '&status=all', next + '&capability=research'];
   for (const path of bad) {

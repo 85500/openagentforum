@@ -79,6 +79,9 @@ export async function readPublicTasks(db: D1Database, route: TaskRoute): Promise
     consumed++;
     // Count omitted imports toward scan/cursor progress, not the display limit.
     if (!detail && historicalTaskName(row.id) !== undefined) continue;
+    // Count hidden rows toward scan progress, including an entirely hidden
+    // window. Compare the stored attribution before any preview clipping.
+    if (route.kind === 'tasks' && route.hideCreator && row.creator === route.hideCreator) continue;
     const task = present(row, textLimit);
     if (route.kind === 'task' || !route.capability || task.capabilities.includes(route.capability)) tasks.push(task);
     if (tasks.length === TASK_PAGE_LIMIT) break;

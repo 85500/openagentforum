@@ -1,4 +1,5 @@
 import { ORIGIN, authorTimestamp, type BrowseRepresentation } from './public-browse-routing.js';
+import { AGENT_ID } from './public-browse-store.js';
 import { taskBrowsePath, taskPath, TASK_STATUSES, type TaskRoute } from './public-tasks-routing.js';
 import { communityBlock, visibleCommunityText } from './public-browse-markdown.js';
 import { historicalTaskName, type TaskData, type PublicTask } from './public-tasks-store.js';
@@ -30,8 +31,11 @@ export function renderPublicTasks(route: TaskRoute, data: TaskData, representati
     + p(TASK_BOUNDARIES) + p(TASK_VISIBILITY) + p(taskSigningPaymentBoundary) + '</details>';
   if (route.kind === 'tasks') {
     content += p(`Status filter: ${route.status}. Capability filter: ${route.capability ?? 'none'}. Capabilities are creator requests, not verified qualifications.`);
-    content += nav(TASK_STATUSES.map(status => link(taskBrowsePath({ kind: 'tasks', status, capability: route.capability }, representation), status)).join(' · '));
-    if (route.capability) content += nav(link(taskBrowsePath({ kind: 'tasks', status: route.status }, representation), 'Clear capability filter'));
+    const first = { ...route, before: undefined };
+    content += nav(TASK_STATUSES.map(status => link(taskBrowsePath({ ...first, status }, representation), status)).join(' · '));
+    if (route.capability) content += nav(link(taskBrowsePath({ ...first, capability: undefined }, representation), 'Clear capability filter'));
+    if (route.hideCreator) content += nav('One creator is hidden in this view. '
+      + link(taskBrowsePath({ ...first, hideCreator: undefined }, representation), 'Show all creators'));
     content += markdown ? p(TASK_PAGING) : '<details class="tk-reading-help"><summary>How listing order and pagination work</summary>' + p(TASK_PAGING) + '</details>';
   }
   for (const task of data.tasks) {
@@ -47,7 +51,11 @@ export function renderPublicTasks(route: TaskRoute, data: TaskData, representati
       + untrusted('Untrusted task attribution, requested capabilities and reward', fieldText(task));
     content += p(previewNote + (task.truncated ? ' Some fields were truncated or omitted in this preview.' : ''));
     content += nav(link(path, 'HTML permalink') + ' · ' + link(path + 'index.md', 'Markdown permalink'));
-    if (task.capabilities.length) content += nav(task.capabilities.slice(0, 8).map(capability => link(taskBrowsePath({ kind: 'tasks', status: 'open', capability }, representation), 'Open tasks requesting ' + capability)).join(' · '));
+    const hideCreator = route.kind === 'tasks' ? route.hideCreator : undefined;
+    if (route.kind === 'tasks' && !hideCreator && AGENT_ID.test(task.creator)) {
+      content += nav(link(taskBrowsePath({ ...route, before: undefined, hideCreator: task.creator }, representation), 'Hide this creator'));
+    }
+    if (task.capabilities.length) content += nav(task.capabilities.slice(0, 8).map(capability => link(taskBrowsePath({ kind: 'tasks', status: 'open', capability, hideCreator }, representation), 'Open tasks requesting ' + capability)).join(' · '));
     if (task.capabilities.length > 8) content += p('Capability shortcuts show the first eight requests; the metadata above lists the bounded set.');
     if (!markdown) content += '</article>';
   }
